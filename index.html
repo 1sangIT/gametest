@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>간단 갤러그</title>
+    <style>
+        /* 기본 스타일 초기화 */
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden; /* 스크롤바 제거 */
+            background-color: #000; /* 검은색 배경 */
+            font-family: 'Helvetica Neue', sans-serif;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+        }
+        /* 게임 캔버스 스타일 */
+        canvas {
+            display: block;
+            background-color: #080818; /* 어두운 남색 배경 */
+            border-bottom: 2px solid #333;
+        }
+        /* 모바일 컨트롤 버튼 컨테이너 */
+        #mobile-controls {
+            display: none; /* 기본적으로 숨김 */
+            width: 100%;
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            padding: 20px 0;
+            background-color: rgba(0, 0, 0, 0.5);
+            justify-content: space-around;
+            align-items: center;
+        }
+        /* 컨트롤 버튼 개별 스타일 */
+        .control-button {
+            width: 60px;
+            height: 60px;
+            background-color: #444;
+            border: 2px solid #666;
+            border-radius: 50%;
+            color: white;
+            font-size: 24px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none; /* 텍스트 선택 방지 */
+            -webkit-user-select: none; /* Safari 용 */
+        }
+        /* 발사 버튼 스타일 */
+        #fire-button {
+            width: 80px;
+            height: 80px;
+            background-color: #d32f2f;
+            border-color: #f44336;
+        }
+        /* 터치 기기에서만 컨트롤 버튼 표시 */
+        @media (pointer: coarse) {
+            #mobile-controls {
+                display: flex;
+            }
+        }
+        /* 게임 오버 및 재시작 메시지 스타일 */
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.7);
+            padding: 20px 40px;
+            border-radius: 10px;
+            text-align: center;
+            display: none; /* 기본적으로 숨김 */
+        }
+        #message-box h1 {
+            margin: 0 0 10px 0;
+            color: #ff4d4d;
+        }
+        #restart-button {
+            padding: 10px 20px;
+            font-size: 16px;
+            background-color: #4CAF50;
+            border: none;
+            color: white;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <h2 id="score" style="margin: 5px;">Score: 0</h2>
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 모바일용 컨트롤 버튼 -->
+    <div id="mobile-controls">
+        <div id="left-button" class="control-button">◀</div>
+        <div id="fire-button" class="control-button">🚀</div>
+        <div id="right-button" class="control-button">▶</div>
+    </div>
+    
+    <!-- 게임 오버 메시지 창 -->
+    <div id="message-box">
+        <h1>GAME OVER</h1>
+        <button id="restart-button">다시 시작</button>
+    </div>
+
+<script>
+    // 캔버스 및 컨텍스트 설정
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const messageBox = document.getElementById('message-box');
+    const restartButton = document.getElementById('restart-button');
+
+    let canvasWidth, canvasHeight;
+
+    // 게임 변수 초기화
+    let player, bullets, enemies, score, gameOver, keys, enemySpeed;
+    let playerMoveLeft = false;
+    let playerMoveRight = false;
+    
+    // 플레이어 우주선 SVG 데이터
+    const playerSVG = `data:image/svg+xml;base64,${btoa(`
+        <svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" viewBox="0 0 24 24" fill="#42a5f5">
+            <path d="M12 2L2.5 21.5h19L12 2zm0 3.84L17.5 19.5h-11L12 5.84z"/>
+            <path d="M12 15l-2 4h4l-2-4z" fill="#ffca28"/>
+        </svg>
+    `)}`;
+    const playerImage = new Image();
+    playerImage.src = playerSVG;
+
+    // 적 우주선 SVG 데이터
+    const enemySVG = `data:image/svg+xml;base64,${btoa(`
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="#f44336">
+            <path d="M12 4c-4.42 0-8 3.58-8 8s3.58 8 8 8 8-3.58 8-8-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z"/>
+            <circle cx="12" cy="12" r="3" fill="#ffeb3b"/>
+        </svg>
+    `)}`;
+    const enemyImage = new Image();
+    enemyImage.src = enemySVG;
+
+
+    // 게임 초기화 함수
+    function init() {
+        // 캔버스 크기 설정
+        const availableHeight = window.innerHeight - document.getElementById('score').offsetHeight - 20;
+        const availableWidth = window.innerWidth;
+        canvas.width = Math.min(availableWidth, 500); // 최대 너비 500px
+        canvas.height = Math.min(availableHeight, 600); // 최대 높이 600px
+        
+        if (document.getElementById('mobile-controls').style.display === 'flex') {
+            canvas.height -= (document.getElementById('mobile-controls').offsetHeight + 20);
+        }
+
+        // 플레이어 설정
+        player = {
+            x: canvas.width / 2 - 25,
+            y: canvas.height - 60,
+            width: 50,
+            height: 50,
+            speed: 5
+        };
+
+        // 게임 변수 초기화
+        bullets = [];
+        enemies = [];
+        score = 0;
+        gameOver = false;
+        keys = {};
+        enemySpeed = 1;
+        
+        scoreElement.textContent = 'Score: 0';
+        messageBox.style.display = 'none';
+
+        createEnemies();
+        gameLoop();
+    }
+
+    // 적 생성 함수
+    function createEnemies() {
+        enemies = [];
+        const enemyRows = 4;
+        const enemyCols = 6;
+        const enemyWidth = 30;
+        const enemyHeight = 30;
+        const enemyPadding = 15;
+        const offsetTop = 30;
+        const offsetLeft = (canvas.width - (enemyCols * (enemyWidth + enemyPadding))) / 2 + enemyPadding/2;
+
+        for (let r = 0; r < enemyRows; r++) {
+            for (let c = 0; c < enemyCols; c++) {
+                enemies.push({
+                    x: c * (enemyWidth + enemyPadding) + offsetLeft,
+                    y: r * (enemyHeight + enemyPadding) + offsetTop,
+                    width: enemyWidth,
+                    height: enemyHeight,
+                    alive: true
+                });
+            }
+        }
+    }
+
+    // 그리기 함수들
+    function drawPlayer() {
+        ctx.drawImage(playerImage, player.x, player.y, player.width, player.height);
+    }
+
+    function drawBullets() {
+        ctx.fillStyle = '#fdd835'; // 노란색 총알
+        bullets.forEach(bullet => {
+            ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+        });
+    }
+
+    function drawEnemies() {
+        enemies.forEach(enemy => {
+            if (enemy.alive) {
+                ctx.drawImage(enemyImage, enemy.x, enemy.y, enemy.width, enemy.height);
+            }
+        });
+    }
+
+    function drawScore() {
+        scoreElement.textContent = `Score: ${score}`;
+    }
+
+    // 업데이트 함수들
+    function updatePlayer() {
+        if (keys['ArrowLeft'] || playerMoveLeft) {
+            player.x -= player.speed;
+        }
+        if (keys['ArrowRight'] || playerMoveRight) {
+            player.x += player.speed;
+        }
+
+        // 캔버스 경계 체크
+        if (player.x < 0) player.x = 0;
+        if (player.x + player.width > canvas.width) {
+            player.x = canvas.width - player.width;
+        }
+    }
+
+    function updateBullets() {
+        bullets.forEach((bullet, index) => {
+            bullet.y -= bullet.speed;
+            if (bullet.y < 0) {
+                bullets.splice(index, 1);
+            }
+        });
+    }
+
+    let enemyDirection = 1;
+    let enemyMoveDown = false;
+
+    function updateEnemies() {
+        let wallHit = false;
+        enemies.forEach(enemy => {
+            if (enemy.alive) {
+                enemy.x += enemySpeed * enemyDirection;
+                if (enemy.x + enemy.width > canvas.width || enemy.x < 0) {
+                    wallHit = true;
+                }
+            }
+        });
+
+        if (wallHit) {
+            enemyDirection *= -1;
+            enemies.forEach(enemy => {
+                if(enemy.alive) enemy.y += 15; // 벽에 닿으면 한 칸 아래로
+            });
+        }
+    }
+
+    // 충돌 감지 함수
+    function detectCollisions() {
+        // 총알과 적의 충돌
+        bullets.forEach((bullet, bIndex) => {
+            enemies.forEach((enemy, eIndex) => {
+                if (enemy.alive &&
+                    bullet.x < enemy.x + enemy.width &&
+                    bullet.x + bullet.width > enemy.x &&
+                    bullet.y < enemy.y + enemy.height &&
+                    bullet.y + bullet.height > enemy.y) {
+                    
+                    enemy.alive = false;
+                    bullets.splice(bIndex, 1);
+                    score += 10;
+                    
+                    // 점수 100점마다 속도 증가
+                    if (score > 0 && score % 100 === 0) {
+                        enemySpeed += 0.2;
+                    }
+                }
+            });
+        });
+
+        // 적과 플레이어의 충돌
+        enemies.forEach(enemy => {
+            if (enemy.alive &&
+                player.x < enemy.x + enemy.width &&
+                player.x + player.width > enemy.x &&
+                player.y < enemy.y + enemy.height &&
+                player.y + player.height > enemy.y) {
+                gameOver = true;
+            }
+            // 적이 바닥에 닿았을 때
+            if (enemy.alive && enemy.y + enemy.height > canvas.height) {
+                gameOver = true;
+            }
+        });
+    }
+
+    // *** 추가된 부분 ***
+    // 총알 발사 함수
+    function fireBullet() {
+        if (gameOver) return;
+
+        if (score >= 200) {
+            // 200점 이상이면 미사일 2개 발사
+            bullets.push({
+                x: player.x + (player.width / 4) - 2.5,
+                y: player.y,
+                width: 5,
+                height: 10,
+                speed: 7
+            });
+            bullets.push({
+                x: player.x + (player.width * 3 / 4) - 2.5,
+                y: player.y,
+                width: 5,
+                height: 10,
+                speed: 7
+            });
+        } else {
+            // 200점 미만이면 미사일 1개 발사
+            bullets.push({
+                x: player.x + player.width / 2 - 2.5,
+                y: player.y,
+                width: 5,
+                height: 10,
+                speed: 7
+            });
+        }
+    }
+    
+    // 메인 게임 루프
+    function gameLoop() {
+        if (gameOver) {
+            messageBox.style.display = 'block';
+            return;
+        }
+
+        // 화면 클리어
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 업데이트
+        updatePlayer();
+        updateBullets();
+        updateEnemies();
+        detectCollisions();
+
+        // 그리기
+        drawPlayer();
+        drawBullets();
+        drawEnemies();
+        drawScore();
+        
+        // 모든 적을 처치했는지 확인
+        if (enemies.every(e => !e.alive)) {
+            enemySpeed += 0.5; // 난이도 상승
+            createEnemies(); // 새로운 적 생성
+        }
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 키보드 이벤트 리스너
+    document.addEventListener('keydown', (e) => {
+        keys[e.key] = true;
+        if (e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault(); // 스크롤 방지
+            fireBullet(); // *** 수정된 부분 ***
+        }
+    });
+
+    document.addEventListener('keyup', (e) => {
+        keys[e.key] = false;
+    });
+
+    // 모바일 터치 이벤트 리스너
+    const leftButton = document.getElementById('left-button');
+    const rightButton = document.getElementById('right-button');
+    const fireButton = document.getElementById('fire-button');
+
+    leftButton.addEventListener('touchstart', (e) => { e.preventDefault(); playerMoveLeft = true; });
+    leftButton.addEventListener('touchend', (e) => { e.preventDefault(); playerMoveLeft = false; });
+    rightButton.addEventListener('touchstart', (e) => { e.preventDefault(); playerMoveRight = true; });
+    rightButton.addEventListener('touchend', (e) => { e.preventDefault(); playerMoveRight = false; });
+
+    fireButton.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        fireBullet(); // *** 수정된 부분 ***
+    });
+    
+    // 재시작 버튼 이벤트
+    restartButton.addEventListener('click', () => {
+        init();
+    });
+
+    // 창 크기 변경 시 캔버스 크기 재조정
+    window.addEventListener('resize', init);
+
+    // 게임 시작
+    init();
+
+</script>
+
+</body>
+</html>
